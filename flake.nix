@@ -59,6 +59,10 @@
         inherit (self.packages.${system}) pig;
       });
 
+      devShells = forAllSystems (system: {
+        default = (pkgsFor system).callPackage ./nix/dev-shell.nix { };
+      });
+
       formatter = forAllSystems (system: (pkgsFor system).nixfmt);
     };
 }
