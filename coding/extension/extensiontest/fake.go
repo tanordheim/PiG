@@ -85,6 +85,7 @@ type Fake struct {
 	RegisterMarkdownTransformerOptions []extension.MarkdownTransformerOptions
 	OwnThinkingRunsCalls               []bool
 	RegisterToolRenderers              []extension.ToolRendererResolver
+	RegisterToolSummaryCalls           []RegisterToolSummaryCall
 	RegisterProviderCalls              []RegisterProviderCall
 	RegisterNativeProviderCalls        []*ai.ModelsProvider
 	UnregisterProviderCalls            []string
@@ -165,6 +166,12 @@ type RegisterFlagCall struct {
 type RegisterMessageRendererCall struct {
 	CustomType string
 	Renderer   extension.MessageRenderer
+}
+
+// RegisterToolSummaryCall records one RegisterToolSummary call.
+type RegisterToolSummaryCall struct {
+	ToolName string
+	Summary  extension.ToolSummary
 }
 
 type RegisterEntryRendererCall struct {
@@ -356,6 +363,11 @@ func (f *Fake) RegisterEntryRenderer(customType string, renderer extension.Entry
 
 func (f *Fake) RegisterToolRenderer(resolver extension.ToolRendererResolver) {
 	f.RegisterToolRenderers = append(f.RegisterToolRenderers, resolver)
+}
+
+// RegisterToolSummary records the calls in order.
+func (f *Fake) RegisterToolSummary(toolName string, summary extension.ToolSummary) {
+	f.RegisterToolSummaryCalls = append(f.RegisterToolSummaryCalls, RegisterToolSummaryCall{ToolName: toolName, Summary: summary})
 }
 
 func (f *Fake) RegisterMarkdownTransformer(transformer extension.MarkdownTransformer, options ...extension.MarkdownTransformerOptions) {

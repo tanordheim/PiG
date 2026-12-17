@@ -216,10 +216,10 @@ type Extension struct {
 	markdownMessageTypes    []string
 	ownsThinkingRuns        bool // guarded by toolMu
 
-	// toolRenderMu guards toolRenderers and toolRenderCards: render requests
-	// run on their own goroutines.
+	// toolRenderMu guards renderer lookups and per-card state. Registrations also hold toolMu while the register frame is pending.
 	toolRenderMu    sync.Mutex
 	toolRenderers   map[string]ToolRenderers
+	toolSummaries   map[string]ToolSummary
 	toolRenderCards map[string]*toolRenderCard
 	// renderMu guards renderCards, the renderer state of the displayed messages and entries by the host's key. messageViewEventFuncs and
 	// entryViewEventFuncs, the event handlers of their view renderers, are guarded by toolMu with the renderers.
@@ -1296,6 +1296,7 @@ func (e *Extension) runWithConn(nc net.Conn, started *conn, sockPath string) err
 			MarkdownMessageTypes:    e.markdownMessageTypeList(),
 			OwnsThinkingRuns:        e.ownsThinkingRuns,
 			ToolRenderers:           e.toolRendererCount(),
+			ToolSummaries:           e.toolSummaryDeclarations(),
 			McpServers:              e.mcpServerDecls,
 			VirtualModels:           e.virtualModelDecls,
 			UnregisterVirtualModels: e.virtualModelUnregistrations,

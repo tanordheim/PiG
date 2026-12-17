@@ -211,6 +211,8 @@ type toolRenderProxy struct {
 	phase      string
 	inactivity time.Duration
 	repaint    func()
+	// frames is told of each new frame, so the card it belongs to need not ask the proxy on every frame (NotifyFrames).
+	frames atomic.Pointer[func()]
 
 	mu         sync.Mutex
 	payload    RenderToolPayload
@@ -263,11 +265,14 @@ func (h *Host) toolRenderProxyFor(me *managedExt, toolName, phase string, contex
 			tool:       toolName,
 			phase:      phase,
 			inactivity: rendererInactivity,
-			repaint: func() {
-				if h.uiBridge != nil {
-					h.uiBridge.Invalidate()
-				}
-			},
+		}
+		proxy.repaint = func() {
+			if frames := proxy.frames.Load(); frames != nil {
+				(*frames)()
+			}
+			if h.uiBridge != nil {
+				h.uiBridge.Invalidate()
+			}
 		}
 	}
 	invalidate := context.Invalidate
@@ -320,6 +325,12 @@ func (p *toolRenderProxy) SetRendererFallback(fallback func(width int) []string)
 	p.mu.Lock()
 	p.fallback = fallback
 	p.mu.Unlock()
+}
+
+// NotifyFrames has the proxy call fn, on any goroutine, whenever it has a new frame to draw.
+// pig fork (F001): a card that shows a tool summary drawn by an extension process uses it to stay out of its container's per-frame poll.
+func (p *toolRenderProxy) NotifyFrames(fn func()) {
+	p.frames.Store(&fn)
 }
 
 // IsDirty reports a frame that arrived after the last Render, or an authoritative view whose loader animates on its own.

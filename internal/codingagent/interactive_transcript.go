@@ -438,7 +438,7 @@ func (m *InteractiveMode) renderSessionEntryListWithLive(entries []SessionEntry,
 				m.toolByID[call.ID] = comp
 				m.toolOrder = append(m.toolOrder, comp)
 				m.toolMu.Unlock()
-				m.chatContainer.Add(comp)
+				m.appendToolCard(comp)
 			}
 
 		case msg.Role() == agent.RoleBashExecution:

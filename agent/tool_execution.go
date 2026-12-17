@@ -84,7 +84,7 @@ func (r *loopRun) executeToolCallsSequential(ctx context.Context, calls []pendin
 	messages := make([]ToolResultMessage, 0, len(calls))
 	for _, call := range calls {
 		call = r.h.stripIntentField(call)
-		r.h.emitToolExecutionStart(call)
+		call.clock = r.h.emitToolExecutionStart(call)
 		var f finalizedToolCall
 		if outcome := r.h.prepareToolCall(ctx, call); outcome.prepared != nil {
 			executed, err := r.h.executePreparedToolCall(ctx, *outcome.prepared)
@@ -127,7 +127,7 @@ func (r *loopRun) executeToolCallsParallel(ctx context.Context, assistant *Assis
 	var registration registrationOrder
 	for _, call := range calls {
 		call = r.h.stripIntentField(call)
-		r.h.emitToolExecutionStart(call)
+		call.clock = r.h.emitToolExecutionStart(call)
 		callCtx := WithToolCallHookContext(ctx, r.toolCallHookContext(assistant, hookView(r.context)))
 		outcome := r.h.prepareToolCall(callCtx, call)
 		if outcome.prepared != nil {
@@ -507,10 +507,21 @@ func executePreparedToolCall(ctx context.Context, prepared preparedToolCall, onU
 	if gate != nil || ctx.Value(toolUpdateGateKey{}) != nil {
 		ctx = context.WithValue(ctx, toolUpdateGateKey{}, gate)
 	}
+	clock := prepared.call.clock
 	start := time.Now()
+	if clock != nil {
+		clock.mu.Lock()
+		clock.start = start
+		clock.mu.Unlock()
+	}
 	result, err := executeTool(ctx, prepared, sink)
 	// upstream: agent-loop.ts:841-846 reads elapsed() before it awaits the update events.
 	duration := time.Since(start)
+	if clock != nil {
+		clock.mu.Lock()
+		clock.duration, clock.done = duration, true
+		clock.mu.Unlock()
+	}
 	mu.Lock()
 	accepting = false
 	mu.Unlock()
@@ -699,12 +710,16 @@ func extractIntentField(raw json.RawMessage, field string) (json.RawMessage, str
 	return json.RawMessage(encoded), intent
 }
 
-func (h *loopHost) emitToolExecutionStart(call pendingToolCall) {
+func (h *loopHost) emitToolExecutionStart(call pendingToolCall) *executionClock {
 	label := ""
 	if tool := h.findTool(call.name); tool != nil {
 		label = tool.Label()
 	}
-	h.emit(ToolExecutionStartEvent{ToolCallID: call.id, ToolName: call.name, ToolLabel: label, Args: json.RawMessage(call.args), Intent: call.intent})
+	if h.timings != nil && h.timings.liveTools.Load() {
+		call.clock = &executionClock{}
+	}
+	h.emit(ToolExecutionStartEvent{clock: call.clock, ToolCallID: call.id, ToolName: call.name, ToolLabel: label, Args: json.RawMessage(call.args), Intent: call.intent})
+	return call.clock
 }
 
 func (h *loopHost) emitToolExecutionEnd(finalized finalizedToolCall) {

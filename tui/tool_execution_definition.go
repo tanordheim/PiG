@@ -72,7 +72,7 @@ func (c *ToolExecutionComponent) SetDefinition(definition *ToolDefinitionRendere
 		c.clearStreamedArgs()
 		c.definitionArgs = append(c.definitionArgs[:0], args...)
 	}
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // SetStructuredArgs draws the card as a registered tool definition without renderers, whose fallback call header shows
@@ -91,7 +91,7 @@ func (c *ToolExecutionComponent) SetDefinitionArgs(args json.RawMessage) {
 		c.clearStreamedArgs()
 		c.definitionArgs = append(c.definitionArgs[:0], args...)
 	}
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // HasDefinition reports whether the card draws a registered tool definition.
@@ -101,7 +101,7 @@ func (c *ToolExecutionComponent) HasDefinition() bool { return c.definition != n
 // runs, that the definition's result renderer receives.
 func (c *ToolExecutionComponent) SetResultValue(result any) {
 	c.definitionResult = result
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // ResultValue returns the structured result recorded by SetResultValue.
@@ -166,7 +166,7 @@ func (c *ToolExecutionComponent) definitionArgsJSON() json.RawMessage {
 // the fallbacks in place of a missing or failed renderer.
 func (c *ToolExecutionComponent) updateDefinition() {
 	c.definitionDirty.Store(false)
-	defer c.fillDefinitionShell()
+	c.definitionShellDirty = true
 	c.definitionCall = nil
 	if c.definition.Call != nil {
 		if component, ok := c.definition.Call(c.definitionInput(c.definition.CallReadsFields)); ok && component != nil {
@@ -259,12 +259,13 @@ func (c *ToolExecutionComponent) definitionComponents() []Component {
 // definitionComponentsDirty reports a renderer component whose frame changed
 // since the card last drew it.
 func (c *ToolExecutionComponent) definitionComponentsDirty() bool {
-	for _, component := range []Component{c.definitionCall, c.definitionResultComponent} {
-		if reporter, ok := component.(rendererDirtyReporter); ok && reporter.IsDirty() {
-			return true
-		}
-	}
-	return false
+	return componentReportsDirty(c.definitionCall) || componentReportsDirty(c.definitionResultComponent)
+}
+
+// componentReportsDirty reports a renderer component whose frame changed since the card last drew it.
+func componentReportsDirty(component Component) bool {
+	reporter, ok := component.(rendererDirtyReporter)
+	return ok && reporter.IsDirty()
 }
 
 // definitionBg is the card's lifecycle background: pending while partial,

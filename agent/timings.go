@@ -3,6 +3,7 @@ package agent
 import (
 	"maps"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +24,7 @@ type Recorder struct {
 	lastTurn     time.Duration // duration of the most recent completed turn
 	toolTotals   map[string]time.Duration
 	toolCounts   map[string]int
+	liveTools    atomic.Bool
 }
 
 // NewRecorder creates a Recorder. SessionStart is set to time.Now().
@@ -54,6 +56,38 @@ func (r *Recorder) EndTurn() time.Duration {
 	r.lastTurn = d
 	r.turnStart = time.Time{}
 	return d
+}
+
+// SetLiveToolTiming enables local clocks on subsequent tool start events. It does not change event delivery or recorded durations.
+// pig fork (F001)
+func (r *Recorder) SetLiveToolTiming(enabled bool) { r.liveTools.Store(enabled) }
+
+// The start event precedes validation and hooks. The tool worker publishes the exact interval it measures for durationMs.
+type executionClock struct {
+	mu       sync.Mutex
+	start    time.Time
+	duration time.Duration
+	done     bool
+}
+
+// ExecutionClock returns nil unless live timing was requested. The clock reports no time before Execute or for a blocked call, and freezes when Execute returns.
+func (e ToolExecutionStartEvent) ExecutionClock() func() (time.Duration, bool) {
+	if e.clock == nil {
+		return nil
+	}
+	return e.clock.elapsed
+}
+
+func (c *executionClock) elapsed() (time.Duration, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.done {
+		return c.duration, true
+	}
+	if c.start.IsZero() {
+		return 0, false
+	}
+	return time.Since(c.start), true
 }
 
 // RecordTool aggregates a tool execution latency.

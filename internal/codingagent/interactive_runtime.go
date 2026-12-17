@@ -334,6 +334,17 @@ func (m *InteractiveMode) attachSubprocess() {
 				m.runOnMain(m.runCtx, func() { m.reapplyToolPresentation(toolName) })
 			})
 		}
+		if summaries, ok := host.(interface{ SetToolSummariesChangedFunc(func([]string)) }); ok {
+			summaries.SetToolSummariesChangedFunc(func(names []string) {
+				m.runOnMain(m.runCtx, func() {
+					m.bindToolSummaryTiming()
+					for _, name := range names {
+						m.rebindToolSummaries(name)
+					}
+					m.requestRender()
+				})
+			})
+		}
 		uiCtx := NewTUIUIContext(m.tuiInst)
 		uiCtx.interactiveMode = m
 		host.SetWidthFunc(func() int { return m.tuiInst.Width() })
@@ -377,6 +388,9 @@ func (m *InteractiveMode) detachSubprocess() {
 		bridge.SetNotifyFunc(func(string, string) {})
 	}
 	if host := m.opts.SubprocessHost; host != nil {
+		if summaries, ok := host.(interface{ SetToolSummariesChangedFunc(func([]string)) }); ok {
+			summaries.SetToolSummariesChangedFunc(nil)
+		}
 		host.SetCrashHandler(func(string, time.Duration, bool, string) {})
 	}
 }

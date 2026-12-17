@@ -128,8 +128,101 @@ func (m *InteractiveMode) newToolCard(name, toolCallID string, args json.RawMess
 	if definition != nil {
 		definition.card = comp
 	}
+	if summary := m.toolCompactSummary(name, comp, toolCallID); summary != nil {
+		comp.SetCompactSummary(summary)
+	}
 	m.recordToolCard(comp, toolCallID, name)
 	return comp
+}
+
+// appendToolCard appends a tool card to the transcript and names the card before it when only messages that may draw nothing
+// separate them, so a run of summary rows reads as a list.
+// pig fork (F001)
+func (m *InteractiveMode) appendToolCard(comp *tui.ToolExecutionComponent) {
+	beforeLast, last := m.chatContainer.LastTwoChildren()
+	if previous, ok := last.(*tui.ToolExecutionComponent); ok {
+		comp.SetCompactPredecessor(previous, nil)
+	} else if block, ok := last.(*tui.AssistantMessageComponent); ok {
+		if previous, ok := beforeLast.(*tui.ToolExecutionComponent); ok {
+			comp.SetCompactPredecessor(previous, block)
+		}
+	}
+	m.chatContainer.Add(comp)
+}
+
+// pig fork (F001): only a summary with an elapsed indicator needs the execution clock before the tool result arrives.
+func (m *InteractiveMode) bindToolSummaryTiming() {
+	if m.agent != nil && m.agent.Timings() != nil {
+		m.agent.Timings().SetLiveToolTiming(m.newRunner != nil && m.newRunner.HasTimedToolSummaries())
+	}
+}
+
+// toolCompactSummary is the summary an extension registered for name, bound to the card it draws, or nil when none did.
+// pig fork (F001)
+func (m *InteractiveMode) toolCompactSummary(name string, card *tui.ToolExecutionComponent, toolCallID string) *tui.ToolCompactSummary {
+	if m.newRunner == nil {
+		return nil
+	}
+	registered, ok := m.newRunner.ToolSummary(name)
+	if !ok {
+		return nil
+	}
+	state := map[string]any{}
+	cardID := "card-" + strconv.FormatUint(toolCardSeq.Add(1), 10)
+	invalidate := func() {
+		card.InvalidateSummary()
+		// An extension process calls this on a host goroutine, while a mode switch may replace the TUI.
+		m.rendererMu.RLock()
+		if m.tuiInst != nil {
+			m.tuiInst.RequestRender()
+		}
+		m.rendererMu.RUnlock()
+	}
+	var last extension.Component
+	summary := &tui.ToolCompactSummary{Render: func(input tui.ToolRenderInput) (tui.Component, bool) {
+		var result *extension.AgentToolResult
+		if value, ok := toolResultOf(card.ResultValue()); ok {
+			result = &value
+		}
+		context := extension.ToolRenderContext{
+			Args:             input.Args,
+			ToolCallID:       toolCallID,
+			Invalidate:       invalidate,
+			LastComponent:    last,
+			State:            state,
+			Cwd:              m.opts.CWD,
+			ExecutionStarted: input.ExecutionStarted,
+			ArgsComplete:     input.ArgsComplete,
+			IsPartial:        input.IsPartial,
+			Expanded:         input.Expanded,
+			ShowImages:       input.ShowImages,
+			IsError:          input.IsError,
+			OutputPad:        input.OutputPad,
+			DurationMs:       input.DurationMs,
+			Card:             cardID,
+		}
+		component, ok := runToolRenderer(func() extension.Component {
+			return registered.Render(input.Args, result, tui.ActiveTheme(), context)
+		})
+		last = component
+		return component, ok
+	}}
+	summary.OnPanic = func(failure any) {
+		debugLog("tool summary %q failed to draw: %v", name, failure)
+	}
+	if registered.Elapsed != nil {
+		summary.Elapsed, summary.ElapsedSeparator, summary.ElapsedColor = true, registered.Elapsed.Separator, registered.Elapsed.Color
+	}
+	return summary
+}
+
+// pig fork (F001): a reload or process restart invalidates the old summary's connection, even if the registration looks identical.
+func (m *InteractiveMode) rebindToolSummaries(name string) {
+	for toolCallID, record := range m.toolCards[name] {
+		if comp := record.card.Value(); comp != nil {
+			comp.SetCompactSummary(m.toolCompactSummary(name, comp, toolCallID))
+		}
+	}
 }
 
 // bindToolCard binds the card to the renderers resolved for name.

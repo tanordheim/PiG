@@ -232,6 +232,7 @@ type runSignalNotifier interface{ RunSignalChanged() }
 // setAgent makes next the Session's agent loop. The main loop reads m.agent; the extension host reads ctx.signal from its own goroutines through extensionAgent, which Session replacement republishes here. Run changes of next are reported to the extension host's UI bridge, as Pi's ctx.signal getter (`() => this.agent.signal`, agent-session.ts:3368) is live at every read, and the retired agent's are no longer reported.
 func (m *InteractiveMode) setAgent(next *agent.Agent) {
 	m.agent = next
+	m.bindToolSummaryTiming()
 	m.extensionAgent.Store(next)
 	if m.stopRunSignalReports != nil {
 		m.stopRunSignalReports()

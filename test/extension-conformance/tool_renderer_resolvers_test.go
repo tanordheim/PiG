@@ -3,11 +3,59 @@ package extensionconformance
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/Pi-in-Go/PiG/ai"
 	"github.com/Pi-in-Go/PiG/coding/extension"
 )
+
+func TestToolSummaryKeepsTheNormalRenderers(t *testing.T) {
+	requireAPIMember(t, "RegisterToolSummary", extension.API.RegisterToolSummary)
+	t.Parallel()
+	for _, tc := range []harnessCase{
+		{name: "inproc-go", make: makeInprocGoHarness},
+		{name: "subprocess-node", make: makeSubprocessNodeHarness},
+		{name: "subprocess-node-packed", make: makeSubprocessNodePackedHarness},
+		{name: "subprocess-go", make: makeSubprocessGoHarness},
+		{name: "subprocess-go-packed", make: func(t *testing.T) *harness { return makePackedUIHarness(t, "go") }},
+		{name: "fused-go", make: makeFusedGoHarness},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tc.make(t)
+			if h.host != nil {
+				t.Cleanup(func() { h.host.Shutdown("test done") })
+			}
+			if h.cleanup != nil {
+				t.Cleanup(h.cleanup)
+			}
+			summary, ok := h.runner.ToolSummary("render_probe")
+			if !ok || summary.Elapsed == nil || *summary.Elapsed != (extension.ToolSummaryElapsed{Separator: " · ", Color: "muted"}) {
+				t.Fatalf("missing summary or elapsed style: %+v", summary.Elapsed)
+			}
+			args := json.RawMessage(`{"topic":"alpha"}`)
+			ctx := extension.ToolRenderContext{Args: args, ToolCallID: "id", Card: "summary", State: map[string]any{}, Invalidate: func() {}, ExecutionStarted: true, IsPartial: true}
+			first := summary.Render(args, nil, nil, ctx)
+			expectRenderedLine(t, first, func(s string) bool { return s != "" }, "alpha:pending:1:72:false:false")
+			ctx.LastComponent, ctx.IsPartial, ctx.IsError = first, false, true
+			result := extension.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "boom"}}, IsError: true}
+			last := summary.Render(args, &result, nil, ctx)
+			expectRenderedLine(t, last, func(s string) bool { return strings.Contains(s, "boom") }, "alpha:boom:2:72:true:true")
+
+			tool, ok := h.runner.GetToolDefinition("render_probe")
+			if !ok || tool.RenderCall == nil || tool.RenderResult == nil {
+				t.Fatal("the summary displaced the tool's renderers")
+			}
+			ctx.Card, ctx.LastComponent, ctx.State, ctx.Expanded = "normal", nil, map[string]any{}, true
+			call := tool.RenderCall(args, nil, ctx)
+			expectRenderedLine(t, call, func(s string) bool { return s != "" }, "toolrender:call:alpha:partial=false:calls=1:width=72:last=none")
+			result.Details = map[string]any{"k": "detail"}
+			full := tool.RenderResult(result, extension.ToolRenderResultOptions{Expanded: true}, nil, ctx)
+			expectRenderedLine(t, full, func(s string) bool { return s != "" }, "toolrender:result:boom:detail:expanded=true:calls=1:width=72:duration=none:last=none")
+		})
+	}
+}
 
 // Pi pi.registerToolRenderer (packages/coding-agent/src/core/extensions/types.ts:1685; runner.ts resolveToolRenderers): every SDK's common
 // fixture registers one resolver that, by tool, draws calls itself ("conformance_tool_renderer"), draws none

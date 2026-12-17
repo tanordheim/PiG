@@ -9,6 +9,51 @@ import (
 	"github.com/Pi-in-Go/PiG/extensions/sdk/kit"
 )
 
+func TestToolSummaryForAnotherToolsCard(t *testing.T) {
+	var ext *Extension
+	summary := ToolSummary{Render: func(_ Context, args map[string]any, _ *ToolRenderResult, render ToolRenderContext, _ int) ([]string, error) {
+		if args["fail"] == true {
+			return nil, errors.New("failed to draw")
+		}
+		return []string{fmt.Sprintf("last=%t", render.LastComponent != nil)}, nil
+	}}
+	h := startViewHost(t, `{"hasUI":true}`, func(e *Extension) {
+		ext = e
+		e.ToolSummary("read", ToolSummary{Render: summary.Render, Elapsed: &ToolSummaryElapsed{Separator: "old"}})
+		e.ToolSummary("read", summary)
+	})
+	if decls := h.register.ToolSummaries; len(decls) != 1 || decls[0].Tool != "read" || decls[0].Elapsed != nil {
+		t.Fatalf("expected only the replacement summary, got %+v", decls)
+	}
+	for _, step := range []struct {
+		card string
+		fail bool
+		want string
+	}{
+		{"a", false, "last=false"},
+		{"a", false, "last=true"},
+		{"b", false, "last=false"},
+		{"a", true, "failed to draw"},
+		{"a", false, "last=false"},
+	} {
+		h.request("render_tool", "read", map[string]any{"card": step.card, "phase": "summary", "args": map[string]any{"fail": step.fail}, "width": 80})
+		frame := h.next(msgResponse, "")
+		if step.fail {
+			if !strings.Contains(frame.errMsg, step.want) {
+				t.Fatalf("error = %q, want %q", frame.errMsg, step.want)
+			}
+		} else if string(frame.body) != `{"lines":["`+step.want+`"]}` {
+			t.Fatalf("card %s: got %s (%s), want %q", step.card, frame.body, frame.errMsg, step.want)
+		}
+	}
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "while the extension loads") {
+			t.Fatalf("late registration panic = %v", r)
+		}
+	}()
+	ext.ToolSummary("read", summary)
+}
+
 // ToolRenderContext.LastComponent is what the card's renderer of the same phase returned on its previous run: tool-execution.ts keeps one slot per
 // phase, sets it to the returned component and clears it when the renderer throws. A run that fails leaves the next run no component.
 func TestToolRenderLastComponentIsThePreviousRunAndNilAfterAFailedRun(t *testing.T) {

@@ -168,6 +168,10 @@ func (m *InteractiveMode) replaceExtensionRunner(exts []extension.Extension) []e
 	}
 	m.newRunner = inproc.NewRunner(allExts, m.opts.CWD, hostRuntime)
 	m.bindThinkingRuns()
+	m.bindToolSummaryTiming()
+	for name := range m.toolCards {
+		m.rebindToolSummaries(name)
+	}
 	m.opts.ExtensionRunner = m.newRunner
 	m.wireInprocContextActions()
 	if session, ok := m.opts.SessionHandle.(interface{ ReplaceRunner(*inproc.Runner) }); ok {

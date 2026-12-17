@@ -298,6 +298,22 @@ func (a *api) RegisterToolRenderer(resolver extension.ToolRendererResolver) {
 	a.ext.ToolRenderers = append(a.ext.ToolRenderers, resolver)
 }
 
+// RegisterToolSummary records the extension's summary for the tool; a later registration for the tool replaces it. The cards read
+// the summaries without a lock, so a registration is accepted only while the extension loads.
+// pig fork (F001)
+func (a *api) RegisterToolSummary(toolName string, summary extension.ToolSummary) {
+	a.assertActive()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state != stateLoading {
+		panic(errors.New("registerToolSummary can only be called while the extension loads"))
+	}
+	if a.ext.ToolSummaries == nil {
+		a.ext.ToolSummaries = map[string]extension.ToolSummary{}
+	}
+	a.ext.ToolSummaries[toolName] = summary
+}
+
 func (a *api) RegisterMarkdownTransformer(transformer extension.MarkdownTransformer, options ...extension.MarkdownTransformerOptions) {
 	a.assertActive()
 	var messageTypes []extension.MarkdownMessageType

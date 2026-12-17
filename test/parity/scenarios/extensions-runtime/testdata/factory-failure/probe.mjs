@@ -1,5 +1,5 @@
-// Pi loader.ts:238-243 guards every ExtensionAPI method before validation or effects.
-// pigAdditive adds the calls Pi has no counterpart for (onLoaded, ownThinkingRuns, onViewIntent, onViewAbilities): the parity scenario compares this probe with Pi and leaves it false.
+// Pi's loader.ts calls assertActive before each API method validates its arguments or changes state.
+// The parity scenario leaves pigAdditive false because Pi lacks the PiG-only methods.
 export async function probeFailedAPI(api, onLateEvent = () => {}, pigAdditive = false) {
   const calls = [
     ["on", () => api.on("factory-failure", () => {})],
@@ -49,6 +49,7 @@ export async function probeFailedAPI(api, onLateEvent = () => {}, pigAdditive = 
   if (pigAdditive) calls.push(["onViewIntent", () => api.onViewIntent(() => ({ outcome: "done" }))]);
   // pig additive (D614): a captured onViewAbilities of a failed factory rejects like every other call.
   if (pigAdditive) calls.push(["onViewAbilities", () => api.onViewAbilities(() => {})]);
+  if (pigAdditive) calls.push(["registerToolSummary", () => api.registerToolSummary("late-tool", { render: () => undefined })]);
   const results = [];
   for (const [method, call] of calls) {
     let asynchronous = false;

@@ -845,6 +845,18 @@ func Extension() *sdk.Extension {
 	ext.Tool("render_probe", "Render its own tool card", sdk.Schema{"type": "object", "properties": map[string]any{}}, func(sdk.Context, map[string]any) (any, error) {
 		return "render ok", nil
 	})
+	ext.ToolSummary("render_probe", sdk.ToolSummary{
+		Elapsed: &sdk.ToolSummaryElapsed{Separator: " · ", Color: "muted"},
+		Render: func(_ sdk.Context, args map[string]any, result *sdk.ToolRenderResult, render sdk.ToolRenderContext, width int) ([]string, error) {
+			calls, _ := render.State["calls"].(int)
+			render.State["calls"] = calls + 1
+			text := "pending"
+			if result != nil {
+				text = fmt.Sprint(result.Content[0]["text"])
+			}
+			return []string{fmt.Sprintf("%v:%s:%d:%d:%t:%t", args["topic"], text, calls+1, width, render.IsError, render.LastComponent != nil)}, nil
+		},
+	})
 	ext.SetToolRenderers("render_probe", sdk.ToolRenderers{
 		Shell: sdk.ToolRenderShellSelf,
 		Call: func(_ sdk.Context, args map[string]any, render sdk.ToolRenderContext, width int) ([]string, error) {

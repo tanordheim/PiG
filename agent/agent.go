@@ -631,6 +631,7 @@ func WithEventObservation(event AgentEvent, observation *ai.StreamObservation) A
 }
 
 type ToolExecutionStartEvent struct {
+	clock      *executionClock
 	ToolCallID string
 	ToolName   string
 	ToolLabel  string // human-readable display name (empty = use ToolName)
@@ -2129,6 +2130,7 @@ type pendingToolCall struct {
 	args             toolCallArguments
 	thoughtSignature string // encrypted reasoning context for replay
 	intent           string // extracted intent when tool declares IntentFieldProvider
+	clock            *executionClock
 }
 
 // Ports packages/agent/src/agent-loop.ts (the stream consumption of streamAssistantResponse).

@@ -2,6 +2,8 @@ package sdk
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/Pi-in-Go/PiG/extensions/sdk/json"
@@ -18,10 +20,8 @@ const (
 	ToolRenderShellSelf ToolRenderShell = "self"
 )
 
-// ToolRenderContext mirrors upstream ToolRenderContext for a renderer that
-// returns lines. State is the tool card's renderer state: it starts empty and
-// is shared by the call and result renderers of one card. Invalidate asks the
-// host to run both renderers again, as upstream context.invalidate() does.
+// ToolRenderContext mirrors upstream ToolRenderContext. The call and result share State; a summary has its own State.
+// Invalidate asks the host to rerun the associated renderers.
 type ToolRenderContext struct {
 	Args             map[string]any
 	ToolCallID       string
@@ -36,7 +36,7 @@ type ToolRenderContext struct {
 	OutputPad int
 	// DurationMs is the recorded execution time of a final result in milliseconds. Absent while the result is partial and for results stored without one. upstream: ToolRenderContext.durationMs
 	DurationMs *int64
-	// LastComponent is what the renderer of this phase (call or result) of this card returned on its previous run, as upstream's
+	// LastComponent is what the renderer of this phase (call, result or summary) of this card returned on its previous run, as upstream's
 	// ToolRenderContext.lastComponent is the component the renderer returned before. A renderer that returns lines or a [kit.View]
 	// returns no component object, so the lines or the view stand in for it. Nil on the card's first run of the phase and after a run
 	// that returned an error (upstream forgets the component a throwing renderer left).
@@ -94,6 +94,49 @@ type ToolRenderers struct {
 	ResultView ToolRenderResultViewFunc
 }
 
+// ToolSummary supplies the row shown instead of a collapsed card. Render receives nil until a result arrives.
+// Use render.IsError for failure or cancellation. The host displays the first line, or the normal card on an error or no lines.
+type ToolSummary struct {
+	Render func(ctx Context, args map[string]any, result *ToolRenderResult, render ToolRenderContext, width int) ([]string, error)
+	// Elapsed asks the host to append execution time without calling Render on every tick.
+	Elapsed *ToolSummaryElapsed
+}
+
+// ToolSummaryElapsed styles the time after a summary. Separator is literal, for example " · ". An empty Color uses the default foreground.
+type ToolSummaryElapsed struct {
+	Separator string `json:"separator"`
+	Color     string `json:"color,omitempty"`
+}
+
+// ToolSummary registers a collapsed presentation during factory load, including for a tool owned by another extension.
+// A second registration for the same name replaces the first. Expansion always uses the original call and result renderers.
+// pig fork (F001)
+func (e *Extension) ToolSummary(name string, summary ToolSummary) {
+	if name == "" || summary.Render == nil {
+		panic("ToolSummary requires a tool name and a render function")
+	}
+	e.toolMu.Lock()
+	defer e.toolMu.Unlock()
+	if e.toolConn != nil {
+		panic("ToolSummary can only be called while the extension loads")
+	}
+	e.toolRenderMu.Lock()
+	defer e.toolRenderMu.Unlock()
+	if e.toolSummaries == nil {
+		e.toolSummaries = make(map[string]ToolSummary)
+	}
+	e.toolSummaries[name] = summary
+}
+
+// The register frame is built under toolMu. Callbacks stay in the extension process.
+func (e *Extension) toolSummaryDeclarations() []toolSummaryDecl {
+	var decls []toolSummaryDecl
+	for _, name := range slices.Sorted(maps.Keys(e.toolSummaries)) {
+		decls = append(decls, toolSummaryDecl{Tool: name, Elapsed: e.toolSummaries[name].Elapsed})
+	}
+	return decls
+}
+
 // rendersCall reports whether the renderers draw the call phase.
 func (r ToolRenderers) rendersCall() bool { return r.Call != nil || r.CallView != nil }
 
@@ -129,10 +172,9 @@ func (e *Extension) SetToolRenderers(name string, renderers ToolRenderers) {
 // toolRenderCard is one tool card's renderer state. Renders of one card run
 // one at a time, as upstream renders a card on one thread.
 type toolRenderCard struct {
-	mu    sync.Mutex
-	state map[string]any
-	// call and result are the last output of each phase's renderer (ToolRenderContext.LastComponent).
-	call, result *ToolRenderComponent
+	mu                    sync.Mutex
+	state                 map[string]any
+	call, result, summary *ToolRenderComponent
 }
 
 type renderToolRequest struct {
@@ -172,9 +214,16 @@ func (e *Extension) renderTool(ctx Context, name string, raw json.RawMessage) (t
 		}
 	}
 	e.toolRenderMu.Lock()
-	renderers, ok := e.toolRenderers[name]
-	if request.Renderers != "" {
+	var renderers ToolRenderers
+	var summary ToolSummary
+	var ok bool
+	switch {
+	case request.Phase == "summary":
+		summary, ok = e.toolSummaries[name]
+	case request.Renderers != "":
 		renderers, ok = e.resolvedToolRenderers[request.Renderers]
+	default:
+		renderers, ok = e.toolRenderers[name]
 	}
 	card := e.toolRenderCards[request.Card]
 	if card == nil {
@@ -206,6 +255,13 @@ func (e *Extension) renderTool(ctx Context, name string, raw json.RawMessage) (t
 		Invalidate: func() {
 			_ = e.conn.notify("tool_render_invalidate", map[string]string{"card": request.Card})
 		},
+	}
+	if request.Phase == "summary" {
+		render.LastComponent = card.summary
+		card.summary = nil
+		lines, err := summary.Render(ctx, request.Args, request.Result, render, request.Width)
+		card.summary = remember(&ToolRenderComponent{Lines: lines}, err)
+		return toolRenderOutput{lines: lines}, err
 	}
 	if request.Phase == "result" {
 		result := ToolRenderResult{Content: []map[string]any{}}

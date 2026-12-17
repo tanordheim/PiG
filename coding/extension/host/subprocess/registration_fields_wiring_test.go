@@ -41,7 +41,7 @@ func registrationPaths() []registrationPath {
 		field.Set(reflect.Append(field, decl))
 		return reg
 	}
-	built := []string{"Tools", "Commands", "Shortcuts", "Handlers", "Flags", "MessageRenderers", "EntryRenderers"}
+	built := []string{"Tools", "Commands", "Shortcuts", "Handlers", "Flags", "MessageRenderers", "EntryRenderers", "ToolSummaries"}
 	return []registrationPath{{
 		// adoptConn (host.go) and the packed handshake (packed_go.go) build the extension from the register payload.
 		name:  "register",

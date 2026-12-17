@@ -1,8 +1,26 @@
 /// <reference path="./pi-pin.d.ts" />
-import type { MarkdownTransformContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { MarkdownTransformContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
 import "@earendil-works/pi-tui";
 
 export type * from "@earendil-works/pi-coding-agent";
+
+/**
+ * One row that stands in for a collapsed call of a tool (PiG fork F001). Expanding the call shows the card its renderers draw
+ * without the summary. The host draws the first row of the component, cut to the width; a summary that throws, returns nothing or
+ * draws no rows leaves the full card in place, as does one whose answer has not arrived yet.
+ */
+export interface PiGToolSummary {
+  /** `result` is undefined until the call has a partial or final result. `context.state` is the summary's own, per card. */
+  render(
+    args: any,
+    result: Parameters<NonNullable<ToolDefinition["renderResult"]>>[0] | undefined,
+    theme: Theme,
+    context: Parameters<NonNullable<ToolDefinition["renderCall"]>>[2],
+  ): Component | undefined;
+  /** Append the call's running time to the row: `separator`, then the time in the theme color `color`. It counts from the start of execution, advances while the call runs, and freezes when the call settles. */
+  elapsed?: { separator: string; color?: string };
+}
 
 /**
  * Data rendered by PiG's fixed native login template.
@@ -530,6 +548,12 @@ declare module "@earendil-works/pi-coding-agent" {
      * call wins. `enabled` defaults to true.
      */
     ownThinkingRuns(enabled?: boolean): void;
+    /**
+     * Draw collapsed calls of `toolName` as one row each (PiG fork F001). Call it while the extension loads; a later call throws.
+     * The first extension in load order that registered a summary for a tool supplies it, and a later registration replaces this
+     * extension's earlier one.
+     */
+    registerToolSummary(toolName: string, summary: PiGToolSummary): void;
   }
 }
 

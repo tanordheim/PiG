@@ -330,6 +330,11 @@ type API interface {
 	// upstream: types.ts registerToolRenderer
 	RegisterToolRenderer(resolver ToolRendererResolver)
 
+	// RegisterToolSummary draws collapsed calls of toolName as one row each, in place of their full card. The first extension in
+	// load order that registered a summary for a tool supplies it; a later registration replaces the extension's earlier one.
+	// pig fork (F001): Pi has no equivalent.
+	RegisterToolSummary(toolName string, summary ToolSummary)
+
 	// RegisterMarkdownTransformer registers a display-only Markdown transform. By default it runs on user, assistant and thinking
 	// Markdown; options.MessageTypes selects the surfaces instead (Pi eebd5d90).
 	// upstream: types.ts registerMarkdownTransformer

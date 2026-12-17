@@ -19,6 +19,7 @@ type declarationRegistry struct {
 	// messageRenderers and entryRenderers are keyed by custom type.
 	messageRenderers map[string]MessageRenderer
 	entryRenderers   map[string]EntryRenderer
+	toolSummaries    map[string]ToolSummary
 	// sourceInfo is the provenance the loader assigned after construction; a command without its own takes it, including one a restart registers.
 	sourceInfo SourceInfo
 	// commandsVersion counts every write to commands, under mu.
@@ -48,6 +49,7 @@ func (e *Extension) InitializeDeclarationRegistry() {
 
 		messageRenderers: maps.Clone(e.MessageRenderers),
 		entryRenderers:   maps.Clone(e.EntryRenderers),
+		toolSummaries:    e.ToolSummaries,
 	}
 	state.commandOrder = orderedKeys(state.commands, e.CommandOrder)
 	state.flagOrder = orderedKeys(state.flags, e.FlagOrder)
@@ -165,10 +167,22 @@ func (e *Extension) SetCommandSourceInfo(info SourceInfo) {
 	}
 }
 
-// ReplaceDeclarations makes the commands, flags, shortcuts and message and entry renderers exactly source's, in source's order, when the owning runtime restarts. Readers holding the Extension see the new declarations.
+// RegisteredToolSummaries returns a read-only snapshot. Summaries register only at load time, so a restart replaces the whole map.
+// pig fork (F001)
+func (e *Extension) RegisteredToolSummaries() map[string]ToolSummary {
+	if state := e.declarationState; state != nil {
+		state.mu.RLock()
+		defer state.mu.RUnlock()
+		return state.toolSummaries
+	}
+	return e.ToolSummaries
+}
+
+// ReplaceDeclarations replaces the declarations, including tool summaries, when the owning runtime restarts. Readers holding the Extension see the new declarations.
 func (e *Extension) ReplaceDeclarations(source *Extension) {
 	commands, flags, shortcuts := source.RegisteredCommands(), source.RegisteredFlags(), source.RegisteredShortcuts()
 	messageRenderers, entryRenderers := source.RegisteredRenderers()
+	summaries := source.RegisteredToolSummaries()
 	e.InitializeDeclarationRegistry()
 	state := e.declarationState
 	state.mu.Lock()
@@ -197,6 +211,7 @@ func (e *Extension) ReplaceDeclarations(source *Extension) {
 	}
 	state.messageRenderers = messageRenderers
 	state.entryRenderers = entryRenderers
+	state.toolSummaries = summaries
 	e.MarkdownTransformer = source.MarkdownTransformerRegistration()
 }
 

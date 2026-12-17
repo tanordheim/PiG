@@ -1192,16 +1192,19 @@ func (h *Host) acceptPackedExt(ctx context.Context, me *managedExt, ln net.Liste
 	}
 	ext := h.buildExtension(me, reg)
 	me.resetToolRenderers(reg.ToolRenderers)
+	var summaries []string
 	// Adoption rewrites the held Extension that Extensions copies under h.mu, so adoption and publication hold it too.
 	h.mu.Lock()
 	if previous, _ := ctx.Value(recoveryMembersKey{}).(map[string]*managedExt); previous != nil {
 		if old := previous[me.config.Name]; old != nil && old.ext != nil {
+			summaries = restartedSummaryNames(old.ext, ext)
 			ext = adoptRestartedExtension(old.ext, ext)
 		}
 	}
 	me.ext = ext
 	h.mu.Unlock()
 	me.supervisor.RecordSuccess()
+	h.notifyToolSummariesChanged(summaries)
 	h.markExtension(me.config.Name, "handshake-done")
 	return ext, nil
 }

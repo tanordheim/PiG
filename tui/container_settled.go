@@ -52,10 +52,13 @@ func (c *ToolExecutionComponent) quietForScan() bool {
 	if c.State == ToolStateRunning || c.IsPartial || c.definitionDirty.Load() {
 		return false
 	}
-	if c.definition == nil {
-		return true
+	// The summary component of a collapsed card counts, whether it is drawn or still has to answer, unless it tells the card of its
+	// frames and has none to draw now: its frames then reach the container through the card's Invalidate.
+	var summary Component
+	if _, notifies := c.summaryComponent.(rendererFrameNotifier); c.summary != nil && c.Collapsed && (!notifies || componentReportsDirty(c.summaryComponent)) {
+		summary = c.summaryComponent
 	}
-	for _, component := range [...]Component{c.definitionCall, c.definitionResultComponent} {
+	for _, component := range [...]Component{c.definitionCall, c.definitionResultComponent, summary} {
 		if component == nil {
 			continue
 		}

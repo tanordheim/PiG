@@ -6,8 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Pi-in-Go/PiG/coding/extension"
+	"github.com/Pi-in-Go/PiG/coding/extension/host/inproc"
 )
 
 // A restarted extension's declarations are exactly what its new process registered. The supervisor's restart of an isolated binary (adoptConn) and a Node cell's recovery (acceptPackedExt) both keep the Extension the runner holds and adopt the new registration into it: each fixture registers its command, flag, shortcut and tool with the generation that loaded it, crashes once, and the recovered Extension must report the second generation, as a fresh load of the same code would. The first registration's values are stale state no Pi process can observe, since Pi has no supervisor restart.
@@ -44,6 +49,8 @@ export default function(pi) {
  const generation = existsSync(%[1]q) ? Number(readFileSync(%[1]q, "utf8")) + 1 : 1;
  writeFileSync(%[1]q, String(generation));
  const label = "gen " + generation;
+ pi.registerToolSummary("bash", {elapsed: {separator: label}, render: () => null});
+ pi.registerToolSummary(label, {render: () => null});
  pi.registerCommand("probe", {description: label, handler: async () => {}});
  pi.registerShortcut("ctrl+alt+g", {description: label, handler: async () => {}});
  pi.registerFlag("probe-flag", {description: label, type: "string", default: label});
@@ -61,8 +68,14 @@ export default function(pi) {
 		if _, errs := h.LoadAll(t.Context(), configs); len(errs) > 0 {
 			t.Fatal(errs)
 		}
+		var changed atomic.Pointer[[]string]
+		h.SetToolSummariesChangedFunc(func(names []string) { changed.Store(&names) })
 		held := h.exts["member0"].ext
 		assertDeclarationGeneration(t, held, "gen 1", true)
+		runner := inproc.NewRunner([]extension.Extension{*held}, root)
+		if _, ok := runner.ToolSummary("gen 1"); !ok {
+			t.Fatal("initial tool summary missing")
+		}
 		oldPID := pidOf(h.exts["member0"])
 		crash, ok := held.RegisteredTool("member0-crash")
 		if !ok {
@@ -72,5 +85,17 @@ export default function(pi) {
 		waitRecovered(t, h, []string{"member0", "member1"}, oldPID)
 		waitDeclarationGeneration(t, h, "member0", held, "gen 2")
 		assertDeclarationGeneration(t, held, "gen 2", true)
+		if names := changed.Load(); names == nil || !slices.Equal(*names, []string{"bash", "gen 1", "gen 2"}) {
+			t.Errorf("summary refresh = %v, want changed, removed and added tools", names)
+		}
+		if _, ok := runner.ToolSummary("gen 1"); ok {
+			t.Error("a removed summary survived the restart")
+		}
+		if _, ok := runner.ToolSummary("gen 2"); !ok {
+			t.Error("the restarted extension's new summary did not reach the existing runner")
+		}
+		if summary, ok := runner.ToolSummary("bash"); !ok || summary.Elapsed == nil || summary.Elapsed.Separator != "gen 2" {
+			t.Errorf("the held runner has stale summary options: %+v", summary.Elapsed)
+		}
 	})
 }

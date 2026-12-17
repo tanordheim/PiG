@@ -1306,6 +1306,27 @@ func makeInprocFixture(ui extension.UIContext, actions *[]string) extension.Exte
 		MarkdownTransformer: extension.NewMarkdownTransformerRegistration(func(markdown string, context extension.MarkdownTransformContext) string {
 			return fmt.Sprintf("md:%s:%s:streaming=%t:width=%d", markdown, context.MessageType, context.IsStreaming, context.AvailableWidth)
 		}, []extension.MarkdownMessageType{extension.MarkdownMessageUser, extension.MarkdownMessageAssistant, extension.MarkdownMessageAssistantThinking, extension.MarkdownMessageCustom, extension.MarkdownMessageSummary, extension.MarkdownMessageChangelog}),
+		ToolSummaries: map[string]extension.ToolSummary{
+			"render_probe": {
+				Elapsed: &extension.ToolSummaryElapsed{Separator: " · ", Color: "muted"},
+				Render: func(args json.RawMessage, result *extension.AgentToolResult, _ extension.Theme, render extension.ToolRenderContext) extension.Component {
+					var input map[string]any
+					if err := json.Unmarshal(args, &input); err != nil {
+						panic(err)
+					}
+					state := render.State.(map[string]any)
+					calls, _ := state["calls"].(int)
+					state["calls"] = calls + 1
+					text := "pending"
+					if result != nil {
+						text = result.Text()
+					}
+					return &conformanceWidthComponent{line: func(width int) string {
+						return fmt.Sprintf("%v:%s:%d:%d:%t:%t", input["topic"], text, calls+1, width, render.IsError, render.LastComponent != nil)
+					}}
+				},
+			},
+		},
 		ToolRenderers: []extension.ToolRendererResolver{func(tool string, next func() *extension.ToolRenderers) *extension.ToolRenderers {
 			line := func(prefix string) extension.ToolRenderCallFunc {
 				return func(args json.RawMessage, _ extension.Theme, _ extension.ToolRenderContext) extension.Component {

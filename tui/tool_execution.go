@@ -87,6 +87,8 @@ type ToolExecutionComponent struct {
 	// "Elapsed X.Xs" footer while a shell tool runs (mirrors upstream bash.ts
 	// renderResult, which ticks the elapsed every second during execution).
 	StartedAt time.Time
+	// ExecutionClock excludes validation and permission hooks. It reports no elapsed time until the tool actually executes.
+	ExecutionClock func() (time.Duration, bool)
 
 	// Configurable thresholds. Zero values fall back to defaults.
 	AutoCollapseLines int // default 8
@@ -155,6 +157,7 @@ type ToolExecutionComponent struct {
 	definitionArgs            json.RawMessage
 	definitionResult          any
 	definitionDirty           atomic.Bool
+	definitionShellDirty      bool
 	definitionCall            Component
 	definitionResultComponent Component
 	mouseChild                Component
@@ -187,6 +190,19 @@ type ToolExecutionComponent struct {
 	streamedJSON    json.RawMessage
 	streamedEncoded bool
 	streamedHeader  bool
+
+	// summary draws the collapsed card as one row (SetCompactSummary). summaryComponent is its last component, from the state
+	// summaryKey names; summaryRevision counts the state changes the summary renderer has to see.
+	summary          *ToolCompactSummary
+	summaryComponent Component
+	summaryKey       compactSummaryKey
+	summaryRevision  atomic.Uint64
+	// compactPrevious and compactBetween are the card drawn before this one and the message between them (SetCompactPredecessor).
+	compactPrevious *ToolExecutionComponent
+	compactBetween  *AssistantMessageComponent
+	// renderedCompact and renderedSpacer record whether the last frame drew the summary row, and the blank row above it.
+	renderedCompact bool
+	renderedSpacer  bool
 }
 
 // ImageBlock describes one image from a tool result for rendering.
@@ -311,6 +327,9 @@ func (c *ToolExecutionComponent) IsDirty() bool {
 	if c.invalidatable.IsDirty() {
 		return true
 	}
+	if c.compactLive() || c.compactSpacerStale() || (c.Collapsed && componentReportsDirty(c.summaryComponent)) {
+		return true
+	}
 	if c.definition != nil {
 		return c.definitionDirty.Load() || c.definitionComponentsDirty()
 	}
@@ -336,7 +355,7 @@ func (c *ToolExecutionComponent) SetRunning(argsPreview string) {
 	c.ArgsPreview = argsPreview
 	c.Output = ""
 	c.Elapsed = 0
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // SetStreaming updates the live output body during execution without changing
@@ -346,7 +365,7 @@ func (c *ToolExecutionComponent) SetStreaming(snapshot string) {
 		return
 	}
 	c.Output = snapshot
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // UpdateArgs updates the displayed header from partial/complete args.
@@ -363,9 +382,9 @@ func (c *ToolExecutionComponent) UpdateArgs(args json.RawMessage) {
 			c.definitionArgs = append(c.definitionArgs[:0], raw...)
 		}
 		c.ArgsPreview = HeaderForTool(c.Name, raw, c.Cwd)
-		c.SetHeaderArgs(raw)
+		c.setHeaderArgs(raw)
 	}
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // StreamedToolArgs is the arguments of a tool call whose text is still streaming, as the provider's streaming JSON parser
@@ -389,7 +408,7 @@ func (c *ToolExecutionComponent) SetStreamedArgs(args StreamedToolArgs) {
 	if args != nil {
 		c.streamedFields = args.Object()
 	}
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // clearStreamedArgs drops the streamed arguments, which complete ones replace, and what the card read from them.
@@ -463,14 +482,14 @@ func (c *ToolExecutionComponent) MarkExecutionStarted() {
 	if c.StartedAt.IsZero() {
 		c.StartedAt = time.Now()
 	}
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // SetArgsComplete records that the args JSON is finalized.
 // Mirrors upstream tool-execution.ts setArgsComplete.
 func (c *ToolExecutionComponent) SetArgsComplete() {
 	c.argsComplete = true
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // SetResult finalises the component with output text and an error flag,
@@ -486,6 +505,12 @@ func (c *ToolExecutionComponent) SetResult(output string, isError bool, elapsed 
 	}
 	c.Output = output
 	c.Elapsed = elapsed
+	if c.ExecutionClock != nil {
+		if c.summary != nil && c.summary.Elapsed && c.DurationMs == nil {
+			c.Elapsed, _ = c.ExecutionClock()
+		}
+		c.ExecutionClock = nil
+	}
 	// A card with a definition keeps its expansion: upstream updateResult
 	// never changes it.
 	if !c.userToggled && c.definition == nil {
@@ -503,7 +528,7 @@ func (c *ToolExecutionComponent) SetResult(output string, isError bool, elapsed 
 			c.Collapsed = false
 		}
 	}
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // ToolResultContent is one block of a tool result's content: tool-execution.ts updateResult's `{ type, text?, data?, mimeType? }`.
@@ -621,12 +646,12 @@ func (c *ToolExecutionComponent) Collapse() {
 func (c *ToolExecutionComponent) SetOutputPad(outputPad int) {
 	c.outputPad = outputPad
 	c.contentBox.SetPaddingX(outputPad)
-	c.Invalidate()
+	c.stateChanged()
 }
 
 func (c *ToolExecutionComponent) SetShowImages(show bool) {
 	c.ShowImages = show
-	c.Invalidate()
+	c.stateChanged()
 }
 
 // SetImageWidthCells updates the max image width. Mirrors upstream setImageWidthCells.
@@ -639,6 +664,11 @@ func (c *ToolExecutionComponent) SetImageWidthCells(width int) {
 // Mirrors upstream tool-execution.ts updateDisplay image section.
 func (c *ToolExecutionComponent) renderImages(width int) []string {
 	if !c.ShowImages || len(c.ImageBlocks) == 0 {
+		return nil
+	}
+	// pig fork (F001): a card with a summary shows its images only expanded, also while its full card stands in for a summary
+	// that has not answered or failed.
+	if c.summary != nil && c.Collapsed {
 		return nil
 	}
 	caps := GetCapabilities()
@@ -708,10 +738,20 @@ func (c *ToolExecutionComponent) runningElapsedRows(width int) []string {
 
 // HandleMouse delegates to nested renderer components before toggling a completed or partial result. Images and the outer spacer never toggle the card.
 func (c *ToolExecutionComponent) HandleMouse(event TuiMouseEvent) *TuiMouseDispatchResult {
+	if c.summary != nil {
+		// The click's row is one of the rows on screen, so the card answers from the layout it last drew unless the width changed.
+		if c.mouseWidth != event.Width {
+			c.Render(event.Width)
+		}
+		if c.renderedCompact {
+			return c.handleCompactMouse(event)
+		}
+	}
 	if c.definition == nil && (event.Type != MouseClick || event.Button != MouseButtonLeft || !c.definitionHasResult()) {
 		return nil
 	}
-	if c.mouseWidth != event.Width || c.mouseDirty.Load() {
+	// pig fork (F001): a card with a summary answers from the layout on screen, which a redraw could turn into its summary row.
+	if c.mouseWidth != event.Width || (c.mouseDirty.Load() && c.summary == nil) {
 		c.Render(event.Width)
 	}
 	if event.Y < 1 || event.Y > c.mouseHeight {
@@ -742,9 +782,23 @@ func (c *ToolExecutionComponent) handleResultMouse(event TuiMouseEvent) *TuiMous
 // Render mirrors upstream render (tool-execution.ts:262-292): a registered definition with renderShell "self" draws its components after one blank row, or nothing when they draw nothing; every other card is the Container of spacer, content box and images.
 func (c *ToolExecutionComponent) Render(width int) []string {
 	c.mouseDirty.Store(false)
+	updated := false
+	if c.definition != nil && (c.definitionDirty.Load() || c.definitionCall == nil) {
+		// The renderers run while a summary row stands in for the card: some keep state between runs, such as edit's diff of the file
+		// before the call executes.
+		c.updateDefinition()
+		updated = true
+	}
+	if lines, ok := c.renderCompact(width); ok {
+		if c.definition != nil && (updated || c.definitionComponentsDirty()) {
+			c.renderHiddenCard(width)
+		}
+		return lines
+	}
 	if c.definition != nil {
-		if c.definitionDirty.Load() || c.definitionCall == nil {
-			c.updateDefinition()
+		if c.definitionShellDirty {
+			c.fillDefinitionShell()
+			c.definitionShellDirty = false
 		}
 		if c.definition.Self {
 			return c.renderSelfShell(width)
@@ -1218,7 +1272,7 @@ func (c *ToolExecutionComponent) headerBody() string {
 func (c *ToolExecutionComponent) SetHeaderArgs(args json.RawMessage) {
 	c.clearStreamedArgs()
 	c.setHeaderArgs(args)
-	c.Invalidate()
+	c.stateChanged()
 }
 
 func (c *ToolExecutionComponent) setHeaderArgs(args json.RawMessage) {

@@ -1546,8 +1546,12 @@ func TestAgentLoop_RecordsDurationOfThrowingTool(t *testing.T) {
 // `>= 25` and `< 100` because its real clock jitters, and the 100 ms beforeToolCall wait must stay out of it.
 func TestAgentLoop_RecordsToolExecutionDurationExcludingHooks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tool := &scriptTool{name: "echo", params: valueSchema, execute: func(_ context.Context, _ string, args json.RawMessage, _ ToolUpdateCallback) (AgentToolResult, error) {
+		clocks := map[string]func() (time.Duration, bool){}
+		tool := &scriptTool{name: "echo", params: valueSchema, execute: func(_ context.Context, id string, args json.RawMessage, _ ToolUpdateCallback) (AgentToolResult, error) {
 			time.Sleep(30 * time.Millisecond)
+			if elapsed, ok := clocks[id](); !ok || elapsed != 30*time.Millisecond {
+				t.Errorf("live execution elapsed = %v, %t; want 30ms excluding hooks", elapsed, ok)
+			}
 			return AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: argValue(args)}}}, nil
 		}}
 		provider := &scriptedProvider{respond: toolCallsThenText(
@@ -1566,7 +1570,11 @@ func TestAgentLoop_RecordsToolExecutionDurationExcludingHooks(t *testing.T) {
 				return ToolCallHookResult{}
 			}},
 		})
+		a.Timings().SetLiveToolTiming(true)
 		a.Subscribe(func(_ context.Context, ev AgentEvent) error {
+			if start, ok := ev.(ToolExecutionStartEvent); ok {
+				clocks[start.ToolCallID] = start.ExecutionClock()
+			}
 			if end, ok := ev.(ToolExecutionEndEvent); ok {
 				ends = append(ends, end)
 			}
@@ -1574,6 +1582,13 @@ func TestAgentLoop_RecordsToolExecutionDurationExcludingHooks(t *testing.T) {
 		})
 
 		msgs := mustSend(t, a, "go")
+		time.Sleep(time.Second)
+		if elapsed, ok := clocks["ran"](); !ok || elapsed != 30*time.Millisecond {
+			t.Errorf("finished clock = %v, %t; want frozen 30ms", elapsed, ok)
+		}
+		if _, ok := clocks["blocked"](); ok {
+			t.Error("blocked call had an execution time")
+		}
 
 		ran, blocked := findToolResult(t, msgs, "ran"), findToolResult(t, msgs, "blocked")
 		if ran.DurationMs == nil || *ran.DurationMs != 30 {

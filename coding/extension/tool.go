@@ -106,6 +106,32 @@ type ToolRenderers struct {
 // upstream: types.ts ToolRendererResolver
 type ToolRendererResolver = func(toolName string, next func() *ToolRenderers) *ToolRenderers
 
+// ToolSummaryRenderFunc draws the one-row summary of a collapsed tool call. result is nil until the call has a partial or final
+// result. context is the card's render context, with State of the summary's own.
+//
+// pig fork (F001): Pi has no equivalent.
+type ToolSummaryRenderFunc = func(args json.RawMessage, result *AgentToolResult, theme Theme, context ToolRenderContext) Component
+
+// ToolSummary draws the collapsed calls of a tool as one row each, in place of their full card. Expanding a call shows the card
+// its renderers draw without the summary, so the summary never replaces or wraps them.
+//
+// pig fork (F001): Pi has no equivalent.
+type ToolSummary struct {
+	// Render draws the row. The host draws the first row of the component, cut to the width. A renderer that panics, returns nil
+	// or draws no rows leaves the full card in place.
+	Render ToolSummaryRenderFunc
+	// Elapsed, when set, has the host append the call's running time to the row: live while the call executes, then frozen.
+	Elapsed *ToolSummaryElapsed
+}
+
+// ToolSummaryElapsed is how the host appends a call's running time to its summary row.
+type ToolSummaryElapsed struct {
+	// Separator precedes the time, as it is.
+	Separator string `json:"separator"`
+	// Color is the theme foreground color of the time, such as "muted"; empty leaves it unstyled.
+	Color string `json:"color,omitempty"`
+}
+
 // ToolPrepareArgumentsFunc mirrors upstream ToolDefinition.prepareArguments.
 type ToolPrepareArgumentsFunc = func(args json.RawMessage) (json.RawMessage, error)
 

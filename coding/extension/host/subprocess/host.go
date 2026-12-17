@@ -433,6 +433,7 @@ type Host struct {
 	// toolRenderersResolved is the mode's callback for an answered tool renderer resolution; toolRendererResolutions
 	// drains the resolution requests at Shutdown. toolRendererResolutionsClosed, guarded by toolRendererResolutionsMu,
 	// stops new requests once Shutdown waits for them.
+	toolSummariesChanged          atomic.Pointer[func([]string)]
 	toolRenderersResolved         atomic.Pointer[func(string)]
 	toolRendererResolutionsMu     sync.Mutex
 	toolRendererResolutionsClosed bool
@@ -3985,7 +3986,9 @@ func (h *Host) adoptConn(ctx context.Context, me *managedExt, rawConn net.Conn, 
 	ext := h.buildExtension(me, reg)
 	h.mu.Lock()
 	adopted := isRestart && me.ext != nil
+	var summaries []string
 	if adopted {
+		summaries = restartedSummaryNames(me.ext, ext)
 		ext = adoptRestartedExtension(me.ext, ext)
 	}
 	h.mu.Unlock()
@@ -4055,6 +4058,7 @@ func (h *Host) adoptConn(ctx context.Context, me *managedExt, rawConn net.Conn, 
 		}
 	}
 	me.supervisor.RecordSuccess()
+	h.notifyToolSummariesChanged(summaries)
 	if isRestart && h.uiBridge != nil {
 		// The ready frame of this restart carried the catalog of the previous generation (the live registry, which the adoption above replaced after the frame was built), and the adoption bumps neither hostStateEpoch nor runtimeStateGen: push the state now so the extension's replica holds the adopted catalog. The connection holds no cache yet, so the push is the full snapshot. A packed cell's member is started again as a new managed extension, so it has no such window. A failed push is the crash path's business, as for the other fire-and-forget pushers.
 		_ = h.pushStateTo(ctx, me, conn)
@@ -4386,6 +4390,7 @@ func (h *Host) buildExtension(me *managedExt, reg *RegisterPayload) *extension.E
 	}
 
 	ext.ToolRenderers = append(ext.ToolRenderers, h.makeToolRendererResolver(me))
+	h.addToolSummaries(me, ext, reg.ToolSummaries) // pig fork (F001)
 
 	if reg.MarkdownTransformer {
 		proxy := &markdownTransformProxy{conn: func() *Conn { return me.current().connection() }, inactivity: rendererInactivity}

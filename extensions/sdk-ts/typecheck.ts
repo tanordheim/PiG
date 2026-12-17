@@ -240,6 +240,13 @@ export function apiAdditions(pi: ExtensionAPI): void {
   });
   pi.ownThinkingRuns();
   pi.ownThinkingRuns(false);
+  pi.registerToolSummary("bash", {
+    elapsed: { separator: " · ", color: "muted" },
+    render: (args, result, theme, context): Component => {
+      void [result?.content, theme, context.isPartial, context.state];
+      return { render: (width: number) => [String(args.command).slice(0, width)], invalidate: () => {} };
+    },
+  });
   const config: McpServerConfig = { url: "https://mcp.example.com/jira" };
   pi.registerMcpServer("jira", config);
   const servers: RegisteredMcpServer[] = pi.getMcpServers();

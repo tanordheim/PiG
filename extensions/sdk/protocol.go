@@ -76,12 +76,18 @@ type registerMsg struct {
 	// pig additive (D214)
 	OwnsThinkingRuns bool `json:"owns_thinking_runs,omitempty"`
 	// ToolRenderers is the number of tool renderer resolvers registered while the factory ran.
-	ToolRenderers int `json:"tool_renderers,omitempty"`
+	ToolRenderers int               `json:"tool_renderers,omitempty"`
+	ToolSummaries []toolSummaryDecl `json:"tool_summaries,omitempty"`
 	// McpServers and VirtualModels are the registrations made while the factory ran; the host applies them when the extension loads.
 	McpServers    []mcpServerDecl    `json:"mcp_servers,omitempty"`
 	VirtualModels []virtualModelDecl `json:"virtual_models,omitempty"`
 	// UnregisterVirtualModels are the unregistrations made while the factory ran. The host removes them from the runtime-wide queue of models registered before the runner binds, including another extension's (loader.ts:228-232).
 	UnregisterVirtualModels []virtualModelRef `json:"unregister_virtual_models,omitempty"`
+}
+
+type toolSummaryDecl struct {
+	Tool    string              `json:"tool"`
+	Elapsed *ToolSummaryElapsed `json:"elapsed,omitempty"`
 }
 
 // mcpServerDecl is one MCP server registration: the register payload entry and the registerMcpServer call argument.

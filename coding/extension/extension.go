@@ -107,6 +107,10 @@ type Extension struct {
 	// upstream: types.ts Extension.toolRenderers
 	ToolRenderers []ToolRendererResolver
 
+	// ToolSummaries is keyed by the tool whose collapsed calls the summary draws (RegisterToolSummary).
+	// pig fork (F001)
+	ToolSummaries map[string]ToolSummary
+
 	// MarkdownTransformer is the extension's display-only Markdown transform and the surfaces it runs on,
 	// if it registered one; a later registration replaces an earlier one. Nil when it registered none. A shared Extension is read through
 	// MarkdownTransformerRegistration: a restart of its process replaces it (ReplaceDeclarations).

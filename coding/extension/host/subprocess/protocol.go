@@ -170,6 +170,10 @@ type RegisterPayload struct {
 	// registered while loading (pi.registerToolRenderer). The host asks them
 	// with RequestResolveToolRenderers; NotifyToolRenderers reports later ones.
 	ToolRenderers int `json:"tool_renderers,omitempty"`
+	// ToolSummaries are the tool summaries the extension registered while loading (pi.registerToolSummary). The host draws them
+	// with RequestRenderTool in the "summary" phase.
+	// pig fork (F001)
+	ToolSummaries []ToolSummaryDecl `json:"tool_summaries,omitempty"` //portlint:allow emptydrop Pi has no such field; the Node runtime omits it when no summary is registered, and an empty list means the same
 	// McpServers are the MCP servers the extension registered while loading. The host queues them like upstream's load-time registerMcpServer.
 	McpServers []McpServerDecl `json:"mcp_servers,omitempty"`
 	// VirtualModels are the virtual models the extension registered while loading. Routing calls back with RequestVirtualModelRoute.
@@ -1901,6 +1905,14 @@ const NotifyToolRenderers = "tool_renderers"
 // The notice is sent at most once per request and before the response; a request the host did not hold ignores it.
 const NotifyUIAutocompletePending = "ui.autocomplete.pending"
 
+// ToolSummaryDecl is one tool summary an extension registered: the tool whose collapsed calls it draws, and how the host appends
+// the running time.
+// pig fork (F001)
+type ToolSummaryDecl struct {
+	Tool    string                        `json:"tool"`
+	Elapsed *extension.ToolSummaryElapsed `json:"elapsed,omitempty"`
+}
+
 // ToolRenderersPayload is the NotifyToolRenderers argument.
 type ToolRenderersPayload struct {
 	Count int `json:"count"`
@@ -1955,7 +1967,7 @@ type ToolRenderCardPayload struct {
 // as a resize does upstream, and runs the renderer only when it has none.
 type RenderToolPayload struct {
 	Card  string `json:"card"`
-	Phase string `json:"phase"` // "call" | "result"
+	Phase string `json:"phase"` // "call" | "result" | "summary" (pig fork F001: the tool's registered summary, with the result once there is one)
 	// Renderers names resolved renderers (ResolvedToolRenderers.Renderers) to
 	// draw instead of the registered tool's.
 	Renderers string                             `json:"renderers,omitempty"`

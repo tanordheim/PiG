@@ -1309,6 +1309,29 @@ func (r *Runner) ResolveToolRenderers(toolName string, base func() *extension.To
 	return resolve(0)
 }
 
+// HasTimedToolSummaries reports whether the interactive mode needs live execution clocks.
+func (r *Runner) HasTimedToolSummaries() bool {
+	for _, ext := range r.extensions {
+		for _, summary := range ext.RegisteredToolSummaries() {
+			if summary.Elapsed != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ToolSummary returns the summary that draws collapsed calls of toolName: the first registration in extension load order.
+// pig fork (F001): Pi has no equivalent.
+func (r *Runner) ToolSummary(toolName string) (extension.ToolSummary, bool) {
+	for _, ext := range r.extensions {
+		if summary, ok := ext.RegisteredToolSummaries()[toolName]; ok && summary.Render != nil {
+			return summary, true
+		}
+	}
+	return extension.ToolSummary{}, false
+}
+
 // EntryRenderer returns the renderer for the given custom entry type if any
 // extension registered one. First match across extensions wins (load order).
 //

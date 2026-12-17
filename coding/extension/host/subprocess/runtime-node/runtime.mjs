@@ -2646,6 +2646,8 @@ export class Runtime {
     this.renderers = new Map();
     this.entryRenderers = new Map();
     this.toolRendererResolvers = [];
+    // pig fork (F001): the summaries pi.registerToolSummary registered, by tool.
+    this.toolSummaries = new Map();
     this.resolvedToolRenderers = new Map();
     this.resolvedToolRendererCount = 0;
     // Upstream ToolExecutionComponent keeps one renderer state per tool card,
@@ -2774,6 +2776,7 @@ export class Runtime {
         if (this.providersSent) this.fireAndForget("ownThinkingRuns", { enabled });
       },
       registerToolRenderer: (resolver) => this.registerToolRenderer(resolver),
+      registerToolSummary: (toolName, summary) => this.registerToolSummary(toolName, summary),
       registerProvider: (name, config) => this.registerProvider(name, config),
       unregisterProvider: (name) => this.unregisterProvider(name),
       // agent-session.ts sendCustomMessage appends an idle, non-triggering message to the in-process log before pi.sendMessage returns, so a read in the same handler sees it; a triggering or nextTurn message stays fire-and-forget.
@@ -3357,6 +3360,15 @@ export class Runtime {
     this.registerLate({ entry_renderers: [{ custom_type: customType }] });
   }
 
+  // pig fork (F001): pi.registerToolSummary draws collapsed calls of a tool as one row. The register frame carries the summaries, so a
+  // registration after it is refused instead of silently ignored.
+  registerToolSummary(toolName, summary) {
+    if (this.providersSent) throw new Error("registerToolSummary can only be called while the extension loads");
+    if (typeof toolName !== "string" || toolName === "") throw new TypeError("registerToolSummary requires a tool name");
+    if (typeof summary?.render !== "function") throw new TypeError("registerToolSummary requires a render function");
+    this.toolSummaries.set(toolName, summary);
+  }
+
   // pi.registerToolRenderer: resolvers run in registration order; a registration after loading reports the count.
   registerToolRenderer(resolver) {
     this.toolRendererResolvers.push(resolver);
@@ -3587,6 +3599,7 @@ export class Runtime {
         markdown_message_types: typeof this.markdownTransformer === "function" ? (this.markdownMessageTypes ?? ["user", "assistant", "assistant-thinking"]) : undefined,
         owns_thinking_runs: this.ownsThinkingRuns || undefined,
         tool_renderers: this.toolRendererResolvers.length || undefined,
+        tool_summaries: this.toolSummaries.size > 0 ? [...this.toolSummaries].map(([tool, summary]) => ({ tool, elapsed: summary.elapsed ? { separator: String(summary.elapsed.separator ?? ""), color: summary.elapsed.color || undefined } : undefined })) : undefined,
         mcp_servers: this.mcpServersPending.size > 0 ? [...this.mcpServersPending].map(([name, config]) => ({ name, config })) : undefined,
         virtual_models: this.virtualModelsPending.length > 0 ? this.virtualModelsPending : undefined,
         unregister_virtual_models: this.virtualModelUnregistrations.length > 0 ? this.virtualModelUnregistrations : undefined,
@@ -6051,16 +6064,17 @@ export class Runtime {
         }
         case "render_tool": {
           const payload = request.args || {};
+          const isSummary = payload.phase === "summary"; // pig fork (F001)
           const tool = payload.renderers ? this.resolvedToolRenderers.get(payload.renderers) : this.tools.get(request.tool);
           const isResult = payload.phase === "result";
-          const renderer = isResult ? tool?.renderResult : tool?.renderCall;
-          if (typeof renderer !== "function") throw new Error(`tool ${request.tool} has no ${isResult ? "renderResult" : "renderCall"}`);
+          const renderer = isSummary ? this.toolSummaries.get(request.tool)?.render : isResult ? tool?.renderResult : tool?.renderCall;
+          if (typeof renderer !== "function") throw new Error(`tool ${request.tool} has no ${isSummary ? "summary" : isResult ? "renderResult" : "renderCall"}`);
           let card = this.toolRenderCards.get(payload.card);
           if (!card) {
             card = { state: {}, call: undefined, result: undefined };
             this.toolRenderCards.set(payload.card, card);
           }
-          const phase = isResult ? "result" : "call";
+          const phase = isSummary ? "summary" : isResult ? "result" : "call";
           let component = card[phase];
           if (payload.rerender || component === undefined) {
             const { keyText, keyHint } = piKeybindingHints();
@@ -6074,9 +6088,12 @@ export class Runtime {
               keyHint,
             };
             try {
-              component = isResult
-                ? renderer({ content: payload.result?.content ?? [], details: payload.result?.details }, payload.options ?? {}, this.ui.theme, context)
-                : renderer(payload.args, this.ui.theme, context);
+              const result = payload.result ? { content: payload.result.content ?? [], details: payload.result.details } : undefined;
+              component = isSummary
+                ? renderer(payload.args, result, this.ui.theme, context)
+                : isResult
+                  ? renderer({ content: payload.result?.content ?? [], details: payload.result?.details }, payload.options ?? {}, this.ui.theme, context)
+                  : renderer(payload.args, this.ui.theme, context);
             } catch (err) {
               card[phase] = undefined;
               throw err;

@@ -369,6 +369,14 @@ export default function (pi) {
     pi.registerToolRenderer((toolName, next) => toolName === "conformance_late" ? { renderCall: resolvedLine("late", toolName) } : next());
   } });
 
+  pi.registerToolSummary("render_probe", {
+    elapsed: { separator: " · ", color: "muted" },
+    render(args, result, _theme, context) {
+      const calls = context.state.calls = (context.state.calls ?? 0) + 1;
+      const text = result?.content[0].text ?? "pending";
+      return { render: (width) => [[args.topic, text, calls, width, context.isError, !!context.lastComponent].join(":")], invalidate() {} };
+    },
+  });
   pi.registerTool({
     name: "render_probe",
     description: "Render its own tool card",
